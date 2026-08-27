@@ -1,0 +1,16 @@
+services:
+  mediashrink:
+    build: .
+    container_name: mediashrink
+    ports:
+      - "8080:8000"          # open http://localhost:8080
+    volumes:
+      - ./input:/data/input   # drop source files here
+      - ./output:/data/output # compressed copies land here
+    environment:
+      INPUT_DIR: /data/input
+      OUTPUT_DIR: /data/output
+    # Encoding is CPU-bound. Cap it if you want to keep working while it runs.
+    # cpus: "6"
+    # mem_limit: 6g
+    restart: unless-stopped

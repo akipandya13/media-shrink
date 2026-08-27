@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MediaShrink — local batch compressor</title>
+<style>
+  :root{
+    --paper:#E4E4DE;
+    --panel:#F7F7F4;
+    --ink:#1A1C17;
+    --muted:#6C7065;
+    --rule:#C7C8BE;
+    --signal:#2A2FE0;
+    --keep:#1A1C17;
+    --warn:#B3391E;
+    --ok:#2C6B4A;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: "Helvetica Neue", Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:var(--paper); color:var(--ink);
+    font-family:var(--mono); font-size:13px; line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--signal)}
+  button,select,input{font-family:inherit; font-size:inherit; color:inherit}
+
+  .wrap{max-width:1220px; margin:0 auto; padding:24px 20px 80px}
+
+  /* ---------- masthead ---------- */
+  header{border-bottom:2px solid var(--ink); padding-bottom:14px; margin-bottom:22px}
+  .brand{display:flex; align-items:baseline; gap:12px; flex-wrap:wrap}
+  h1{
+    font-family:var(--sans); font-weight:700; font-size:30px;
+    letter-spacing:-.03em; margin:0;
+  }
+  .tag{font-size:11px; color:var(--muted); letter-spacing:.08em; text-transform:uppercase}
+  .paths{margin-top:8px; font-size:11px; color:var(--muted); display:flex; gap:18px; flex-wrap:wrap}
+  .paths b{font-weight:400; color:var(--ink)}
+
+  /* ---------- the meter (signature) ---------- */
+  .meter{margin-bottom:26px}
+  .meter-figures{display:flex; align-items:flex-end; gap:28px; flex-wrap:wrap; margin-bottom:10px}
+  .fig{display:flex; flex-direction:column}
+  .fig span{font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--muted)}
+  .fig strong{font-family:var(--sans); font-size:26px; font-weight:700; letter-spacing:-.02em}
+  .fig.gain strong{color:var(--signal)}
+  .bar{
+    position:relative; height:34px; border:1px solid var(--ink); background:
+      repeating-linear-gradient(135deg, transparent 0 5px, rgba(26,28,23,.09) 5px 6px);
+  }
+  .bar i{
+    position:absolute; inset:0 auto 0 0; background:var(--ink); display:block;
+    transition:width .45s cubic-bezier(.2,.8,.2,1);
+  }
+  .bar i.live{background:var(--signal)}
+  .scale{display:flex; justify-content:space-between; font-size:10px; color:var(--muted); margin-top:4px}
+
+  /* ---------- layout ---------- */
+  .cols{display:grid; grid-template-columns:290px 1fr; gap:22px; align-items:start}
+  @media (max-width:880px){ .cols{grid-template-columns:1fr} }
+
+  .panel{background:var(--panel); border:1px solid var(--rule)}
+  .panel > h2{
+    margin:0; padding:9px 12px; font-family:var(--mono); font-size:10px;
+    letter-spacing:.14em; text-transform:uppercase; font-weight:400;
+    border-bottom:1px solid var(--rule); color:var(--muted);
+    display:flex; justify-content:space-between; align-items:center; gap:8px;
+  }
+  .panel .body{padding:12px}
+  aside{position:sticky; top:18px}
+  @media (max-width:880px){ aside{position:static} }
+
+  fieldset{border:0; border-top:1px solid var(--rule); margin:14px 0 0; padding:12px 0 0}
+  fieldset:first-of-type{border-top:0; margin-top:0; padding-top:0}
+  legend{font-size:10px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); padding:0}
+
+  label.row{display:flex; align-items:center; gap:8px; padding:3px 0; cursor:pointer}
+  label.row input{accent-color:var(--signal); margin:0}
+  .field{display:flex; flex-direction:column; gap:3px; margin:9px 0}
+  .field > span{font-size:11px; color:var(--muted)}
+  select, input[type=text], input[type=number]{
+    background:#fff; border:1px solid var(--rule); padding:5px 7px; border-radius:0; width:100%;
+  }
+  select:focus-visible, input:focus-visible, button:focus-visible, .file:focus-visible{
+    outline:2px solid var(--signal); outline-offset:1px;
+  }
+  input[type=range]{width:100%; accent-color:var(--signal)}
+  .hint{font-size:10.5px; color:var(--muted); margin-top:2px}
+  .val{float:right; color:var(--ink)}
+
+  button{
+    background:var(--ink); color:var(--paper); border:1px solid var(--ink);
+    padding:7px 12px; cursor:pointer; letter-spacing:.02em;
+  }
+  button:hover{background:var(--signal); border-color:var(--signal)}
+  button.ghost{background:transparent; color:var(--ink)}
+  button.ghost:hover{background:var(--ink); color:var(--paper)}
+  button:disabled{opacity:.35; cursor:not-allowed; background:transparent; color:var(--muted); border-color:var(--rule)}
+  .run{width:100%; padding:12px; font-size:14px; margin-top:16px}
+  .tools{display:flex; gap:6px; flex-wrap:wrap}
+  .tools button{font-size:11px; padding:4px 8px}
+
+  /* ---------- file list ---------- */
+  .drop{border:1px dashed var(--rule); padding:14px; text-align:center; color:var(--muted); font-size:11.5px; margin-bottom:10px}
+  .drop.over{border-color:var(--signal); color:var(--signal); background:#fff}
+  .file{display:grid; grid-template-columns:auto 1fr auto; gap:9px; align-items:center;
+        padding:5px 0; border-bottom:1px solid var(--rule)}
+  .file:last-child{border-bottom:0}
+  .file input{accent-color:var(--signal)}
+  .name{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .kind{font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); border:1px solid var(--rule); padding:0 4px; margin-right:6px}
+  .kind.mp4{color:var(--signal); border-color:var(--signal)}
+  .size{color:var(--muted); white-space:nowrap}
+  .empty{color:var(--muted); padding:16px 0; text-align:center}
+
+  /* ---------- results ---------- */
+  .res{border-bottom:1px solid var(--rule); padding:9px 0}
+  .res:last-child{border-bottom:0}
+  .res-top{display:flex; justify-content:space-between; gap:10px; align-items:baseline}
+  .res-bar{height:7px; border:1px solid var(--rule); margin-top:5px; position:relative;
+           background:repeating-linear-gradient(135deg, transparent 0 4px, rgba(26,28,23,.08) 4px 5px)}
+  .res-bar i{position:absolute; inset:0 auto 0 0; background:var(--ink); transition:width .3s linear}
+  .res-bar i.running{background:var(--signal)}
+  .res-meta{display:flex; justify-content:space-between; gap:10px; font-size:11px; color:var(--muted); margin-top:4px}
+  .act{font-size:10px; letter-spacing:.08em; text-transform:uppercase}
+  .act.compressed{color:var(--ok)} .act.failed{color:var(--warn)}
+  .pct{color:var(--signal)}
+  .now{font-size:11px; color:var(--muted); margin-bottom:8px}
+  .spin{display:inline-block; width:7px; height:7px; background:var(--signal); margin-right:6px;
+        animation:pulse 1s steps(2) infinite; vertical-align:middle}
+  @keyframes pulse{50%{opacity:.15}}
+  @media (prefers-reduced-motion:reduce){ *{animation:none !important; transition:none !important} }
+
+  .note{font-size:11px; color:var(--muted); margin-top:18px; border-top:1px solid var(--rule); padding-top:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="brand">
+      <h1>MediaShrink</h1>
+      <span class="tag">local batch re-encoder</span>
+    </div>
+    <div class="paths">
+      <span>in <b id="pin">…</b></span>
+      <span>out <b id="pout">…</b></span>
+      <span id="pff"></span>
+    </div>
+  </header>
+
+  <section class="meter">
+    <div class="meter-figures">
+      <div class="fig"><span>original</span><strong id="mIn">0 B</strong></div>
+      <div class="fig"><span>after</span><strong id="mOut">0 B</strong></div>
+      <div class="fig gain"><span>reclaimed</span><strong id="mSaved">0 B</strong></div>
+      <div class="fig"><span>files</span><strong id="mCount">0 / 0</strong></div>
+    </div>
+    <div class="bar"><i id="mBar" style="width:0%"></i></div>
+    <div class="scale"><span id="sLeft">bar shows what's left after compressing</span><span id="sRight">—</span></div>
+  </section>
+
+  <div class="cols">
+
+    <aside>
+      <div class="panel">
+        <h2>Recipe</h2>
+        <div class="body">
+
+          <fieldset>
+            <legend>What to process</legend>
+            <label class="row"><input type="checkbox" id="do_video" checked> Video files</label>
+            <label class="row" style="padding-left:20px"><input type="checkbox" id="mpeg4_only" checked> MPEG-4 only (.mp4/.m4v/.mov)</label>
+            <label class="row"><input type="checkbox" id="do_image"> Images</label>
+            <label class="row"><input type="checkbox" id="do_audio"> Audio files</label>
+            <label class="row"><input type="checkbox" id="copy_others"> Copy everything else through</label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Video</legend>
+            <div class="field">
+              <span>Codec</span>
+              <select id="video_codec"></select>
+              <div class="hint" id="codecHint"></div>
+            </div>
+            <div class="field">
+              <span>Quality (CRF) <b class="val" id="crfVal">26</b></span>
+              <input type="range" id="crf" min="14" max="40" value="26">
+              <div class="hint">Lower keeps more detail and more bytes. Same pixels, fewer bits.</div>
+            </div>
+            <div class="field">
+              <span>Encoder effort</span>
+              <select id="preset">
+                <option>veryfast</option><option>faster</option><option>fast</option>
+                <option>medium</option><option selected>slow</option><option>slower</option>
+                <option>veryslow</option>
+              </select>
+              <div class="hint">Slower spends CPU to find smaller files at the same quality.</div>
+            </div>
+            <div class="field">
+              <span>Resolution</span>
+              <select id="max_edge">
+                <option value="0" selected>Keep original</option>
+                <option value="3840">Cap at 4K (3840)</option>
+                <option value="2560">Cap at 1440</option>
+                <option value="1920">Cap at 1080</option>
+                <option value="1280">Cap at 720</option>
+              </select>
+            </div>
+            <div class="field">
+              <span>Audio track</span>
+              <select id="video_audio_bitrate">
+                <option value="192k">AAC 192k</option>
+                <option value="128k" selected>AAC 128k</option>
+                <option value="96k">AAC 96k</option>
+              </select>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Images</legend>
+            <div class="field">
+              <span>Save as</span>
+              <select id="image_format">
+                <option value="keep" selected>Keep format</option>
+                <option value="jpeg">JPEG</option>
+                <option value="webp">WebP</option>
+                <option value="avif">AVIF</option>
+              </select>
+            </div>
+            <div class="field">
+              <span>Quality <b class="val" id="iqVal">82</b></span>
+              <input type="range" id="image_quality" min="40" max="98" value="82">
+            </div>
+            <div class="field">
+              <span>Longest side</span>
+              <select id="image_max_edge">
+                <option value="0" selected>Keep original</option>
+                <option value="4000">4000 px</option>
+                <option value="2560">2560 px</option>
+                <option value="1600">1600 px</option>
+              </select>
+            </div>
+            <label class="row"><input type="checkbox" id="strip_metadata" checked> Strip EXIF and other metadata</label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Audio</legend>
+            <div class="field">
+              <span>Codec</span>
+              <select id="audio_codec">
+                <option value="aac" selected>AAC (.m4a)</option>
+                <option value="opus">Opus (.opus)</option>
+                <option value="mp3">MP3</option>
+              </select>
+            </div>
+            <div class="field">
+              <span>Bitrate</span>
+              <select id="audio_bitrate">
+                <option value="192k">192k</option>
+                <option value="128k" selected>128k</option>
+                <option value="96k">96k</option>
+                <option value="64k">64k</option>
+              </select>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Run</legend>
+            <label class="row"><input type="checkbox" id="keep_original_if_bigger" checked> Keep the original when compressing barely helps</label>
+            <label class="row"><input type="checkbox" id="overwrite_existing"> Redo files already in the output folder</label>
+            <div class="field">
+              <span>Files at a time <b class="val" id="wVal">1</b></span>
+              <input type="range" id="workers" min="1" max="8" value="1">
+              <div class="hint">One at a time is steadiest. Raise it if your Mac has cores to spare.</div>
+            </div>
+          </fieldset>
+
+          <button class="run" id="runBtn">Start compressing</button>
+          <button class="run ghost" id="stopBtn" style="display:none">Stop after this file</button>
+        </div>
+      </div>
+    </aside>
+
+    <main>
+      <div class="panel" style="margin-bottom:18px">
+        <h2>Input folder <span class="tools">
+          <button class="ghost" id="refreshBtn">Rescan</button>
+          <button class="ghost" id="allBtn">Select all</button>
+          <button class="ghost" id="noneBtn">Clear</button>
+        </span></h2>
+        <div class="body">
+          <div class="drop" id="drop">Drop files here to add them to the input folder, or <label style="text-decoration:underline;cursor:pointer">browse<input type="file" id="picker" multiple hidden></label></div>
+          <div id="fileList"><div class="empty">Loading…</div></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Results <span class="tools">
+          <button class="ghost" id="outBtn">Open output list</button>
+          <button class="ghost" id="clearBtn">Empty output folder</button>
+        </span></h2>
+        <div class="body">
+          <div class="now" id="now"></div>
+          <div id="results"><div class="empty">Nothing has run yet.</div></div>
+        </div>
+      </div>
+
+      <p class="note">Sources are never modified — everything is written to the output folder. Encoding runs on CPU inside Docker; macOS VideoToolbox acceleration isn't reachable from a container, so slower presets cost real time.</p>
+    </main>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SET_IDS = ["do_video","mpeg4_only","do_image","do_audio","copy_others",
+  "video_codec","crf","preset","max_edge","video_audio_bitrate",
+  "image_format","image_quality","image_max_edge","strip_metadata",
+  "audio_codec","audio_bitrate","keep_original_if_bigger","overwrite_existing","workers"];
+
+let FILES = [], SELECTED = new Set(), JOB = null, ES = null;
+
+const human = n => {
+  if (n === null || n === undefined) return "—";
+  const u = ["B","KB","MB","GB","TB"]; let i = 0; n = Number(n);
+  while (Math.abs(n) >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? n.toFixed(0) : n.toFixed(1)) + " " + u[i];
+};
+
+const CODEC_NOTES = {
+  h264: "Plays everywhere. Safe default when the file has to travel.",
+  h265: "About 30–50% smaller than H.264 at the same look. Great on Apple devices.",
+  av1:  "Smallest files, slowest encode. Best for archiving.",
+  vp9:  "WebM output, good for the web."
+};
+
+async function loadEnv(){
+  const e = await (await fetch("/api/env")).json();
+  $("pin").textContent = e.input_dir;
+  $("pout").textContent = e.output_dir;
+  $("pff").textContent = e.ffmpeg.replace("ffmpeg version ","ffmpeg ").split(" ").slice(0,2).join(" ")
+    + " · " + e.cpus + " cores";
+  const sel = $("video_codec");
+  sel.innerHTML = "";
+  const labels = {h264:"H.264 (x264)", h265:"H.265 / HEVC (x265)", av1:"AV1", vp9:"VP9"};
+  e.codecs.forEach(c => {
+    const o = document.createElement("option");
+    o.value = c; o.textContent = labels[c] || c;
+    if (c === "h265") o.selected = true;
+    sel.appendChild(o);
+  });
+  if (!e.codecs.includes("h265") && e.codecs.length) sel.value = e.codecs[0];
+  codecChanged();
+}
+
+function codecChanged(){
+  const c = $("video_codec").value;
+  $("codecHint").textContent = CODEC_NOTES[c] || "";
+  const d = {h264:23, h265:26, av1:32, vp9:32}[c];
+  if (d) { $("crf").value = d; $("crfVal").textContent = d; }
+}
+
+async function loadFiles(){
+  const r = await (await fetch("/api/files")).json();
+  FILES = r.files;
+  SELECTED = new Set(FILES.filter(f => f.kind !== "other").map(f => f.rel));
+  renderFiles();
+}
+
+function renderFiles(){
+  const box = $("fileList");
+  if (!FILES.length){
+    box.innerHTML = '<div class="empty">The input folder is empty. Drop files above, or copy them into the folder shown at the top.</div>';
+    return;
+  }
+  box.innerHTML = "";
+  FILES.forEach(f => {
+    const row = document.createElement("label");
+    row.className = "file";
+    const isMp4 = [".mp4",".m4v",".mov"].includes(f.ext);
+    row.innerHTML = `<input type="checkbox" ${SELECTED.has(f.rel) ? "checked" : ""}>
+      <span class="name"><span class="kind ${isMp4 ? "mp4" : ""}">${isMp4 ? "mpeg-4" : f.kind}</span>${f.rel}</span>
+      <span class="size">${human(f.size)}</span>`;
+    row.querySelector("input").addEventListener("change", ev => {
+      ev.target.checked ? SELECTED.add(f.rel) : SELECTED.delete(f.rel);
+      updateIdleMeter();
+    });
+    box.appendChild(row);
+  });
+  updateIdleMeter();
+}
+
+function updateIdleMeter(){
+  if (JOB) return;
+  const chosen = FILES.filter(f => SELECTED.has(f.rel));
+  const bytes = chosen.reduce((a,f) => a + f.size, 0);
+  $("mIn").textContent = human(bytes);
+  $("mOut").textContent = "—";
+  $("mSaved").textContent = "—";
+  $("mCount").textContent = `0 / ${chosen.length}`;
+  $("mBar").style.width = "0%";
+  $("sRight").textContent = chosen.length ? "ready" : "nothing selected";
+}
+
+function settings(){
+  const s = {};
+  SET_IDS.forEach(id => {
+    const el = $(id);
+    if (!el) return;
+    if (el.type === "checkbox") s[id] = el.checked;
+    else if (el.type === "range" || ["max_edge","image_max_edge"].includes(id)) s[id] = Number(el.value);
+    else s[id] = el.value;
+  });
+  s.video_audio_codec = "aac";
+  return s;
+}
+
+async function start(){
+  const files = FILES.filter(f => SELECTED.has(f.rel)).map(f => f.rel);
+  if (!files.length){ $("now").textContent = "Select at least one file first."; return; }
+  const res = await fetch("/api/jobs", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({settings: settings(), files})
+  });
+  if (!res.ok){ $("now").textContent = (await res.json()).detail; return; }
+  JOB = (await res.json()).id;
+  $("runBtn").style.display = "none";
+  $("stopBtn").style.display = "block";
+  $("results").innerHTML = "";
+  listen();
+}
+
+function listen(){
+  if (ES) ES.close();
+  ES = new EventSource(`/api/jobs/${JOB}/stream`);
+  ES.onmessage = ev => render(JSON.parse(ev.data));
+  ES.onerror = () => { ES.close(); };
+}
+
+function render(s){
+  const plannedIn = FILES.filter(f => SELECTED.has(f.rel)).reduce((a,f) => a + f.size, 0);
+  const scale = Math.max(plannedIn, 1);
+  $("mIn").textContent = human(plannedIn);
+  $("mOut").textContent = human(s.bytes_out);
+  $("mSaved").textContent = human(Math.max(0, s.bytes_in - s.bytes_out));
+  $("mCount").textContent = `${s.done} / ${s.total}`;
+  const shown = s.bytes_out / scale;
+  $("mBar").style.width = Math.min(100, shown * 100).toFixed(2) + "%";
+  $("mBar").className = s.status === "running" ? "live" : "";
+  const pct = s.bytes_in ? (1 - s.bytes_out / s.bytes_in) * 100 : 0;
+  $("sRight").textContent = s.status === "running"
+    ? `${pct.toFixed(1)}% smaller so far · ${s.elapsed}s`
+    : `${s.status} · ${pct.toFixed(1)}% smaller · ${s.elapsed}s`;
+
+  $("now").innerHTML = s.status === "running" && s.current
+    ? `<span class="spin"></span>${s.current} — ${(s.current_progress*100).toFixed(0)}%`
+    : (s.status === "done" ? "Finished." : s.status === "cancelled" ? "Stopped." : "");
+
+  const box = $("results");
+  box.innerHTML = "";
+  s.results.slice().reverse().forEach(r => {
+    const share = r.in_bytes ? Math.min(1, r.out_bytes / r.in_bytes) : 0;
+    const save = r.in_bytes ? (1 - r.out_bytes / r.in_bytes) * 100 : 0;
+    const div = document.createElement("div");
+    div.className = "res";
+    div.innerHTML = `
+      <div class="res-top">
+        <span class="name">${r.rel}</span>
+        <span class="act ${r.action}">${r.action}</span>
+      </div>
+      <div class="res-bar"><i style="width:${(share*100).toFixed(1)}%"></i></div>
+      <div class="res-meta">
+        <span>${human(r.in_bytes)} → ${human(r.out_bytes)} ${r.action === "compressed" ? `<b class="pct">−${save.toFixed(1)}%</b>` : ""} · ${r.detail}</span>
+        <span>${r.out_rel ? `<a href="/api/download?path=${encodeURIComponent(r.out_rel)}">download</a> · ` : ""}${r.seconds.toFixed(1)}s</span>
+      </div>`;
+    box.appendChild(div);
+  });
+  if (!s.results.length) box.innerHTML = '<div class="empty">Working on the first file…</div>';
+
+  if (s.status === "done" || s.status === "cancelled"){
+    if (ES) ES.close();
+    JOB = null;
+    $("runBtn").style.display = "block";
+    $("stopBtn").style.display = "none";
+  }
+}
+
+async function upload(fileList){
+  if (!fileList.length) return;
+  const fd = new FormData();
+  [...fileList].forEach(f => fd.append("files", f));
+  $("drop").textContent = `Uploading ${fileList.length} file(s)…`;
+  await fetch("/api/upload", {method:"POST", body: fd});
+  $("drop").innerHTML = 'Drop files here to add them to the input folder, or <label style="text-decoration:underline;cursor:pointer">browse<input type="file" id="picker" multiple hidden></label>';
+  wirePicker();
+  loadFiles();
+}
+
+function wirePicker(){
+  const p = $("picker");
+  if (p) p.addEventListener("change", e => upload(e.target.files));
+}
+
+$("runBtn").onclick = start;
+$("stopBtn").onclick = () => JOB && fetch(`/api/jobs/${JOB}/cancel`, {method:"POST"});
+$("refreshBtn").onclick = loadFiles;
+$("allBtn").onclick = () => { FILES.forEach(f => SELECTED.add(f.rel)); renderFiles(); };
+$("noneBtn").onclick = () => { SELECTED.clear(); renderFiles(); };
+$("crf").oninput = e => $("crfVal").textContent = e.target.value;
+$("image_quality").oninput = e => $("iqVal").textContent = e.target.value;
+$("workers").oninput = e => $("wVal").textContent = e.target.value;
+$("video_codec").onchange = codecChanged;
+$("outBtn").onclick = async () => {
+  const o = await (await fetch("/api/output")).json();
+  const box = $("results");
+  box.innerHTML = o.files.length
+    ? `<div class="now">${o.files.length} files in output · ${human(o.bytes)}</div>` +
+      o.files.map(f => `<div class="res"><div class="res-top"><span class="name">${f.rel}</span>
+        <span><a href="/api/download?path=${encodeURIComponent(f.rel)}">download</a></span></div>
+        <div class="res-meta"><span>${human(f.size)}</span><span></span></div></div>`).join("")
+    : '<div class="empty">The output folder is empty.</div>';
+};
+$("clearBtn").onclick = async () => {
+  if (!confirm("Delete everything in the output folder? Sources are not touched.")) return;
+  await fetch("/api/output", {method:"DELETE"});
+  $("results").innerHTML = '<div class="empty">Output folder emptied.</div>';
+};
+
+const drop = $("drop");
+["dragenter","dragover"].forEach(t => drop.addEventListener(t, e => {
+  e.preventDefault(); drop.classList.add("over");
+}));
+["dragleave","drop"].forEach(t => drop.addEventListener(t, e => {
+  e.preventDefault(); drop.classList.remove("over");
+}));
+drop.addEventListener("drop", e => upload(e.dataTransfer.files));
+
+wirePicker();
+loadEnv().then(loadFiles);
+</script>
+</body>
+</html>
